@@ -170,7 +170,7 @@ svg.lucide { width: 20px; height: 20px; }
 .sheet-ov.show { opacity: 1; }
 .sheet {
   background: var(--card); width: 100%; max-width: 720px;
-  border-radius: 20px 20px 0 0; max-height: 86dvh; display: flex; flex-direction: column;
+  border-radius: 20px 20px 0 0; max-height: 66dvh; display: flex; flex-direction: column;
   transform: translateY(102%); transition: transform .26s cubic-bezier(.3, .8, .3, 1);
 }
 .sheet-ov.show .sheet { transform: translateY(0); }

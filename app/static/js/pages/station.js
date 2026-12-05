@@ -19,9 +19,6 @@ export async function render(id) {
   }
   const { station: st, reviews, photos } = data;
 
-  // 地图联动：平移居中 + 高亮脉冲
-  focusStation(st);
-
   const body = el("div", {});
   body.append(...[headSection(st, id), photosSection(photos), infoSection(st),
     reviewsSection(id, reviews)].filter(Boolean));
@@ -46,6 +43,8 @@ export async function render(id) {
       }
     },
   });
+  // 抽屉展开后再聚焦：让站点落在抽屉上方可见区的中心
+  focusStation(st, sheet.box.offsetHeight);
 }
 
 function navSplit(st, id) {

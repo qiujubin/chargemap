@@ -67,6 +67,12 @@ export async function init() {
   window.addEventListener("cm:stations", rebuildMarkers);
   window.addEventListener("cm:favs", rebuildMarkers);
   mapReadyResolve(true);
+  // 补执行地图就绪前挂起的聚焦（刷新直达详情页）
+  if (pendingFocus) {
+    const p = pendingFocus;
+    pendingFocus = null;
+    if (location.hash.startsWith(`#/station/${p.st.id}`)) doFocus(p.st, p.sheetH);
+  }
 }
 
 function showFallback(msg) {
@@ -282,11 +288,16 @@ function wireFabs() {
 /* ---------------- 高亮与聚焦（供详情页使用） ---------------- */
 
 let hlMarker = null;
+let pendingFocus = null; // 地图未就绪时挂起的聚焦请求（刷新/直达链接场景）
 
-// 详情打开：平移居中 + 脉冲高亮环
-export function focusStation(st) {
-  if (!map) return;
-  map.setCenter([st.lng, st.lat]);
+function doFocus(st, sheetH) {
+  try {
+    const targetY = Math.max(150, Math.round((window.innerHeight - sheetH) / 2));
+    const px = map.lngLatToContainer([st.lng, st.lat]);
+    map.panBy(0, targetY - px.y);
+  } catch {
+    map.setCenter([st.lng, st.lat]);
+  }
   clearHighlight();
   hlMarker = new AMap.Marker({
     position: [st.lng, st.lat],
@@ -296,6 +307,16 @@ export function focusStation(st) {
     bubble: true,
   });
   map.add(hlMarker);
+}
+
+// 详情打开：把站点平移到“抽屉上方可见区域”的中心 + 脉冲高亮环
+export function focusStation(st, sheetH = 0) {
+  if (!map) {
+    // 地图还没建好（首屏直达详情）：挂起，init 完成后补执行
+    pendingFocus = { st, sheetH };
+    return;
+  }
+  doFocus(st, sheetH);
 }
 
 export function clearHighlight() {
