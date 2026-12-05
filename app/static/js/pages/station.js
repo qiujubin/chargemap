@@ -3,7 +3,7 @@ import { api } from "../api.js";
 import { state, reloadStations, reloadFavorites } from "../store.js";
 import {
   el, refreshIcons, toast, openSheet, confirmDialog, renderStars, badges,
-  tagLabels, viewImage, fmtTime,
+  tagLabels, viewImage, fmtTime, avatarEl,
 } from "../ui.js";
 import { openNavSheet } from "../nav.js";
 import { focusStation, clearHighlight } from "./map.js";
@@ -146,6 +146,7 @@ function reviewsSection(id, reviews) {
   for (const r of reviews) {
     const card = el("div", { class: "review-card" },
       el("div", { class: "rc-head" },
+        avatarEl(r.author_avatar, 22, r.author),
         el("span", { class: "rc-author" }, r.author),
         renderStars(r.stars),
         el("span", { class: "rc-time" }, fmtTime(r.created_at))),

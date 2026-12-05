@@ -202,6 +202,36 @@ export function tagLabels(tagKeys) {
   return (tagKeys || []).map((k) => map[k] || k);
 }
 
+/* ---------------- 头像 ----------------
+ * avatar 字段是 JSON：{"t":"preset","e":"🚛","c":"#00A651"} 或 {"t":"file","f":"av_1_x.jpg"}
+ * 没设置时用 名字首字符 + 按名字哈希取色 兜底
+ */
+
+export const AVATAR_EMOJIS = ["🚛", "🚚", "🚐", "⚡", "🔋", "🧭", "🦁", "🐯", "🐼", "🦊", "🐮", "🐷", "🐸", "🐙", "🌟", "🔥", "🍀", "🌊", "🎯", "🛞"];
+export const AVATAR_COLORS = ["#00A651", "#2E6BE6", "#E8930C", "#E5484D", "#8E44AD", "#0E6B8A", "#D81B60", "#3A3A3C"];
+
+export function avatarEl(av, size = 32, name = "?") {
+  let d = null;
+  try { d = av ? JSON.parse(av) : null; } catch { }
+  if (d && d.t === "file" && d.f) {
+    return el("img", { class: "avatar", src: "/media/" + d.f, alt: "",
+      style: `width:${size}px;height:${size}px` });
+  }
+  let e, c;
+  if (d && d.t === "preset") {
+    e = d.e; c = d.c;
+  } else {
+    const n = (name || "?").trim();
+    const first = n[0] || "?";
+    e = /[a-zA-Z0-9]/.test(first) ? first.toUpperCase() : first;
+    let h = 0;
+    for (const ch of n) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+    c = AVATAR_COLORS[h % AVATAR_COLORS.length];
+  }
+  return el("div", { class: "avatar",
+    style: `width:${size}px;height:${size}px;background:${c};font-size:${Math.round(size * 0.48)}px` }, e);
+}
+
 export function viewImage(url) {
   const layer = document.getElementById("imgLayer");
   layer.innerHTML = "";

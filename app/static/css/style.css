@@ -147,6 +147,65 @@ svg.lucide { width: 20px; height: 20px; }
 .picker-btns { display: flex; gap: 8px; }
 .picker-btns .btn { flex: 1; }
 
+/* ---------- 头像 ---------- */
+.avatar {
+  border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  color: #fff; object-fit: cover; flex: none; font-weight: 700; user-select: none;
+}
+
+/* ---------- 我的页（小程序式） ---------- */
+.mine-wrap { padding: 0 12px 22px; }
+.mine-hero {
+  margin-top: 12px; border-radius: 18px; padding: 20px 16px;
+  background: linear-gradient(135deg, #00B45C 0%, #00823F 100%);
+  color: #fff; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.mine-hero .top { display: flex; align-items: center; gap: 14px; }
+.avatar-wrap { position: relative; flex: none; border-radius: 50%; }
+.avatar-cam {
+  position: absolute; right: -3px; bottom: -3px; width: 24px; height: 24px;
+  border-radius: 50%; background: #fff; font-size: 12px;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .25);
+}
+.mine-name { font-size: 18px; font-weight: 700; }
+.mine-sub { font-size: 12px; opacity: .88; margin-top: 2px; }
+.mine-stats { display: flex; gap: 8px; }
+.mine-stats .stat {
+  flex: 1; background: rgba(255, 255, 255, .16); border-radius: 12px;
+  padding: 8px 0; text-align: center;
+}
+.mine-stats .stat b { display: block; font-size: 17px; }
+.mine-stats .stat span { font-size: 11px; opacity: .88; }
+.btn.white { background: #fff; color: var(--pri-d); }
+.btn.wline { background: rgba(255, 255, 255, .18); color: #fff; }
+
+.auth-wrap { margin-top: 12px; background: var(--card); border-radius: 16px; padding: 14px; border: 1px solid var(--bd); }
+.auth-tabs { display: flex; gap: 12px; margin-bottom: 12px; }
+
+.sec-count {
+  margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--mut);
+  background: #E8EEE9; border-radius: 999px; padding: 1px 8px;
+}
+.empty.small { padding: 18px; font-size: 13px; }
+.empty.small .ic { font-size: 26px; margin-bottom: 4px; }
+
+/* 头像编辑 */
+.av-preview { flex: none; }
+.av-row { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px; scrollbar-width: none; }
+.av-row::-webkit-scrollbar { display: none; }
+.av-cell {
+  flex: none; width: 44px; height: 44px; border-radius: 12px; font-size: 22px;
+  background: #F0F4F1; border: 1.5px solid transparent;
+}
+.av-cell:active { transform: scale(.92); }
+.av-color {
+  flex: none; width: 34px; height: 34px; border-radius: 50%;
+  border: 2.5px solid rgba(0, 0, 0, .08);
+}
+.av-color:active { transform: scale(.9); }
+
 /* ---------- 底部标签栏 ---------- */
 #tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; height: calc(var(--tab-h) + var(--safe-b));

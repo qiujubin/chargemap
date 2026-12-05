@@ -11,7 +11,7 @@ function loadImg(file) {
   });
 }
 
-async function compress(file) {
+export async function compress(file) {
   if (!file.type || !file.type.startsWith("image/")) {
     throw new Error("请选择图片文件");
   }

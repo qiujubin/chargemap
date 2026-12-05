@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     display_name  TEXT NOT NULL,
     is_admin      INTEGER NOT NULL DEFAULT 0,
+    avatar        TEXT,
     created_at    TEXT NOT NULL
 );
 
@@ -234,6 +235,10 @@ def init_db():
     os.makedirs(config.EXPORT_DIR, exist_ok=True)
     with get_db() as conn:
         conn.executescript(SCHEMA)
+        # 旧库迁移：users.avatar（头像：JSON {"t":"preset"|"file",...}）
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        if "avatar" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
     _ensure_admin()
     if os.environ.get("CHARGEMAP_NO_BACKUP_THREAD") != "1":
         _start_backup_thread()

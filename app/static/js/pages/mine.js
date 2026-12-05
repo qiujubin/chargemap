@@ -1,81 +1,104 @@
-// 我的：身份（匿名可升级为登录）、收藏、我标记的、我的评价
+// 我的：小程序式 Tab 页 —— 渐变头卡 + 统计 + 分区列表 + 头像编辑
 import { api } from "../api.js";
-import { state, reloadFavorites, isAdmin } from "../store.js";
-import { el, toast, fmtTime, renderStars, openModal } from "../ui.js";
+import { state, isAdmin } from "../store.js";
+import { el, toast, fmtTime, renderStars, openSheet, avatarEl, AVATAR_EMOJIS, AVATAR_COLORS } from "../ui.js";
+import { compress } from "../upload.js";
 
 export async function render(root) {
   root.innerHTML = "";
-  root.append(pageHead("我的"));
-
   const me = state.me && state.me.user;
-  const wrap = el("div", { style: "padding:14px" });
-  wrap.append(identityCard(me));
-  wrap.append(el("div", { class: "sec-title", style: "padding:0 4px" }, "我的收藏"));
-  wrap.append(await listFavorites());
-  wrap.append(el("div", { class: "sec-title", style: "padding:0 4px" }, "我标记的站点"));
-  wrap.append(await listMine());
+  const [mine, favs] = await Promise.all([
+    api("/mine"),
+    api("/favorites").then((r) => r.items).catch(() => []),
+  ]);
+
+  const wrap = el("div", { class: "mine-wrap" });
+  wrap.append(hero(me, mine, favs));
+  if (!me) wrap.append(authBox());
+
+  wrap.append(sectionTitle("我的收藏", favs.length));
+  wrap.append(favs.length
+    ? el("div", {}, favs.map((s) => stationItem(s)))
+    : emptyHint("♡", "还没有收藏，去站点详情里点 ♡"));
+
+  wrap.append(sectionTitle("我标记的站点", mine.stations.length));
+  wrap.append(mine.stations.length
+    ? el("div", {}, mine.stations.map((s) => stationItem(s, "标记")))
+    : emptyHint("📍", "在地图上点 ＋ 标记第一个充电站"));
+
+  wrap.append(sectionTitle("我的评价", mine.reviews.length));
+  wrap.append(mine.reviews.length
+    ? el("div", {}, mine.reviews.map(reviewItem))
+    : emptyHint("💬", "还没有评价过站点"));
+
   root.append(wrap);
 }
 
-function pageHead(title) {
-  // 小程序式 Tab 页：不带返回按钮，切底部标签栏即可回地图
-  const head = el("div", { class: "page-head" }, el("h2", {}, title));
-  if (isAdmin()) {
-    head.append(el("button", {
-      class: "btn line", type: "button", style: "margin-left:auto;min-height:36px;padding:0 14px",
-      onclick: () => { location.hash = "#/admin"; },
-    }, "管理后台"));
-  }
-  return head;
-}
+/* ---------- 渐变头卡 ---------- */
 
-function identityCard(me) {
-  const card = el("div", { class: "list-item" });
+function hero(me, mine, favs) {
+  const name = me ? me.display_name : "匿名司机";
+  const hero = el("div", { class: "mine-hero" });
+
+  const av = avatarEl(me ? me.avatar : null, 62, name);
+  const avWrap = el("div", { class: "avatar-wrap" }, av);
   if (me) {
-    card.append(
-      el("div", { class: "li-top" },
-        el("span", { style: "font-size:26px" }, "👤"),
-        el("div", {},
-          el("div", { class: "li-name" }, me.display_name),
-          el("div", { class: "li-sub" }, `@${me.username}` + (me.is_admin ? " · 管理员" : "")))),
-      el("button", {
-        class: "btn ghost", type: "button", style: "min-height:38px;padding:0 14px",
-        onclick: async () => {
-          await api("/auth/logout", { method: "POST" });
-          state.me = await api("/auth/me");
-          toast("已退出，回到匿名身份");
-          render(document.getElementById("pageRoot"));
-        },
-      }, "退出登录"),
-    );
-    card.append(el("div", { class: "li-sub", style: "margin-top:8px" },
-      "登录后你标记和评价的内容会显示你的名字。"));
-  } else {
-    card.append(
-      el("div", { class: "li-name" }, "当前为匿名身份"),
-      el("div", { class: "li-sub", style: "margin-bottom:12px" },
-        "匿名即可使用全部功能（标记、评价、上传）。登录注册只是为了署名，不影响任何权限。"),
-      authTabs(),
-    );
+    avWrap.style.cursor = "pointer";
+    avWrap.title = "点击更换头像";
+    avWrap.addEventListener("click", () =>
+      avatarSheet(me, async () => {
+        state.me = await api("/auth/me");
+        toast("头像已更新");
+        render(document.getElementById("pageRoot"));
+      }));
+    avWrap.append(el("span", { class: "avatar-cam" }, "📷"));
   }
-  return card;
+
+  hero.append(
+    el("div", { class: "top" },
+      avWrap,
+      el("div", {},
+        el("div", { class: "mine-name" }, name),
+        el("div", { class: "mine-sub" },
+          me ? `@${me.username}${me.is_admin ? " · 管理员" : ""}` : "未登录 · 功能与登录完全相同"))),
+    el("div", { class: "mine-stats" },
+      stat(favs.length, "收藏"), stat(mine.stations.length, "标记"), stat(mine.reviews.length, "评价")),
+  );
+
+  if (me && isAdmin()) {
+    hero.append(el("button", {
+      class: "btn wline big", type: "button",
+      onclick: () => { location.hash = "#/admin"; },
+    }, "🛠 管理后台"));
+  }
+  return hero;
 }
 
-function authTabs() {
-  const row = el("div", { style: "display:flex;gap:14px;margin-bottom:10px" });
-  const b1 = el("button", { class: "chip on", type: "button" }, "登录");
-  const b2 = el("button", { class: "chip", type: "button" }, "注册新账号");
-  const box = el("div", {}, loginForm());
-  b1.addEventListener("click", () => {
-    box.innerHTML = ""; box.append(loginForm());
-    b1.classList.add("on"); b2.classList.remove("on");
-  });
-  b2.addEventListener("click", () => {
-    box.innerHTML = ""; box.append(registerForm());
-    b2.classList.add("on"); b1.classList.remove("on");
-  });
-  row.append(b1, b2);
-  return el("div", {}, row, box);
+function stat(n, label) {
+  return el("div", { class: "stat" }, el("b", {}, String(n)), el("span", {}, label));
+}
+
+/* ---------- 登录 / 注册 ---------- */
+
+function authBox(initial = "login") {
+  const box = el("div", { class: "auth-box" });
+  let kind = initial;
+  const chipsRow = el("div", { class: "auth-tabs" });
+  const b1 = el("button", { class: "chip" + (kind === "login" ? " on" : ""), type: "button" }, "登录");
+  const b2 = el("button", { class: "chip" + (kind === "register" ? " on" : ""), type: "button" }, "注册新账号");
+  const paint = () => {
+    box.innerHTML = "";
+    box.append(kind === "login" ? loginForm() : registerForm());
+    b1.classList.toggle("on", kind === "login");
+    b2.classList.toggle("on", kind === "register");
+  };
+  b1.addEventListener("click", () => { kind = "login"; paint(); });
+  b2.addEventListener("click", () => { kind = "register"; paint(); });
+  chipsRow.append(b1, b2);
+  const wrap = el("div", { class: "auth-wrap" }, chipsRow);
+  paint();
+  return wrap;
+
   function loginForm() {
     const u = el("input", { type: "text", class: "input", placeholder: "用户名" });
     const p = el("input", { type: "password", class: "input", placeholder: "密码" });
@@ -112,32 +135,81 @@ function authTabs() {
   }
 }
 
-async function listFavorites() {
-  try {
-    const r = await api("/favorites");
-    if (!r.items.length) return el("div", { class: "empty" }, "还没有收藏，在站点详情里点 ♡");
-    return el("div", {}, r.items.map((s) => stationItem(s)));
-  } catch { return el("div", { class: "empty" }, "加载失败"); }
+/* ---------- 头像编辑抽屉 ---------- */
+
+function avatarSheet(me, onDone) {
+  let curE = AVATAR_EMOJIS[0];
+  let curC = AVATAR_COLORS[0];
+  const prevWrap = el("div", { class: "av-preview" });
+  const setPrev = (av) => { prevWrap.innerHTML = ""; prevWrap.append(avatarEl(av, 56, me.display_name)); };
+  setPrev(me.avatar);
+
+  const applyPreset = async (payload) => {
+    try {
+      const r = await api("/avatar/preset", { method: "POST", body: payload });
+      setPrev(r.avatar);
+    } catch (e) { toast(e.message, "warn"); }
+  };
+
+  const emojiRow = el("div", { class: "av-row" },
+    AVATAR_EMOJIS.map((e) => el("button", {
+      type: "button", class: "av-cell",
+      onclick: () => { curE = e; applyPreset({ e: curE, c: curC }); },
+    }, e)));
+  const colorRow = el("div", { class: "av-row" },
+    AVATAR_COLORS.map((c) => el("button", {
+      type: "button", class: "av-color", style: `background:${c}`,
+      onclick: () => { curC = c; applyPreset({ e: curE, c: curC }); },
+    })));
+
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.style.display = "none";
+  fileInput.addEventListener("change", async () => {
+    const f = fileInput.files[0];
+    fileInput.value = "";
+    if (!f) return;
+    try {
+      const small = await compress(f);
+      const fd = new FormData();
+      fd.append("file", small);
+      const res = await fetch("/api/avatar", {
+        method: "POST", headers: { "X-Requested-With": "fetch" }, body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "上传失败");
+      setPrev(data.avatar);
+    } catch (e) { toast(e.message || "上传失败", "warn"); }
+  });
+
+  const sheet = openSheet({
+    title: "更换头像", full: false,
+    body: el("div", { class: "form" },
+      el("div", { style: "display:flex;align-items:center;gap:14px" },
+        prevWrap,
+        el("div", { style: "font-size:12px;color:var(--mut)" },
+          "点头像或颜色立即生效；", el("br"), "也可上传一张照片做头像。")),
+      el("div", { class: "field" }, el("label", {}, "选一个图标"), emojiRow),
+      el("div", { class: "field" }, el("label", {}, "选一个底色"), colorRow),
+      el("button", {
+        class: "btn line big", type: "button",
+        onclick: () => fileInput.click(),
+      }, "📷 上传照片做头像"),
+      fileInput),
+    actions: [el("button", { class: "btn primary big", type: "button", onclick: () => { sheet.close(); onDone(); } }, "完成")],
+  });
 }
 
-async function listMine() {
-  try {
-    const r = await api("/mine");
-    const mine = el("div", {});
-    if (!r.stations.length && !r.reviews.length) {
-      mine.append(el("div", { class: "empty" }, "还没有贡献。在地图上点 ＋ 标记第一个充电站吧"));
-      return mine;
-    }
-    for (const s of r.stations) mine.append(stationItem(s, "我标记的"));
-    for (const rv of r.reviews) {
-      mine.append(el("div", { class: "list-item", onclick: () => { location.hash = `#/station/${rv.station_id}`; } },
-        el("div", { class: "li-top" },
-          el("span", { class: "li-name" }, `评价：${rv.station_name || ("站点 #" + rv.station_id)}`),
-          renderStars(rv.stars)),
-        el("div", { class: "li-sub" }, (rv.body || "").slice(0, 40) + ` · ${fmtTime(rv.created_at)}`)));
-    }
-    return mine;
-  } catch { return el("div", { class: "empty" }, "加载失败"); }
+/* ---------- 分区与列表 ---------- */
+
+function sectionTitle(text, n) {
+  return el("div", { class: "sec-title", style: "margin:20px 2px 10px" },
+    text, el("span", { class: "sec-count" }, String(n)));
+}
+
+function emptyHint(ic, text) {
+  return el("div", { class: "empty small" }, el("span", { class: "ic" }, ic), text);
 }
 
 function stationItem(s, tag) {
@@ -149,4 +221,13 @@ function stationItem(s, tag) {
     el("div", { class: "li-sub" },
       (tag ? tag + " · " : "") + [s.city, s.district].filter(Boolean).join("·")
       + corp + (s.status === "closed" ? " · 已关闭" : "")));
+}
+
+function reviewItem(rv) {
+  return el("div", { class: "list-item", onclick: () => { location.hash = `#/station/${rv.station_id}`; } },
+    el("div", { class: "li-top" },
+      avatarEl(rv.author_avatar, 26, rv.author),
+      el("span", { class: "li-name" }, rv.station_name || "站点 #" + rv.station_id),
+      renderStars(rv.stars)),
+    el("div", { class: "li-sub" }, (rv.body || "").slice(0, 40) + ` · ${fmtTime(rv.created_at)}`));
 }

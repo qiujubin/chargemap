@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """接口冒烟测试：pytest -q"""
 import io
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -192,3 +193,43 @@ def test_cities_endpoint(client):
     mk_station(client, "城市聚合站", lng=114.1300, lat=22.6100, city="东莞市")
     r = client.get("/api/cities").json()
     assert any(c["city"] == "东莞市" for c in r)
+
+
+def test_avatar_preset_upload_and_display(client):
+    client.post("/api/auth/register", json={"username": "货车老李", "password": "secret1"}, headers=H)
+    assert client.get("/api/auth/me").json()["user"]["avatar"] is None
+
+    # 预设头像
+    r = client.post("/api/avatar/preset", json={"e": "🚛", "c": "#00A651"}, headers=H)
+    assert r.status_code == 200, r.text
+    av = r.json()["avatar"]
+    assert "preset" in av and "🚛" in av
+    assert client.get("/api/auth/me").json()["user"]["avatar"] == av
+
+    # 非法颜色拒绝
+    bad = client.post("/api/avatar/preset", json={"e": "🚛", "c": "red"}, headers=H)
+    assert bad.status_code == 422
+
+    # 该用户的站点/评价带出头像
+    st = client.post("/api/stations", json={"name": "头像站", "lng": 114.14, "lat": 22.62},
+                     headers=H).json()["id"]
+    client.post(f"/api/stations/{st}/reviews", json={"stars": 5, "tags": [], "body": "好"}, headers=H)
+    detail = client.get(f"/api/stations/{st}").json()
+    assert detail["station"]["creator_avatar"] == av
+    assert detail["reviews"][0]["author_avatar"] == av
+
+    # 上传照片头像（服务端居中方裁 + 转码）
+    up = client.post("/api/avatar", files={"file": ("me.png", png_bytes(), "image/png")}, headers=H)
+    assert up.status_code == 200, up.text
+    fname = json.loads(up.json()["avatar"])["f"]
+    assert client.get(f"/media/{fname}").status_code == 200
+    assert client.get("/api/auth/me").json()["user"]["avatar"] == up.json()["avatar"]
+
+    # 垃圾图片拒绝
+    badup = client.post("/api/avatar", files={"file": ("x.txt", b"hello", "text/plain")}, headers=H)
+    assert badup.status_code == 422
+
+    # 登出后匿名不能设头像
+    client.post("/api/auth/logout", headers=H)
+    assert client.post("/api/avatar/preset", json={"e": "⚡", "c": "#00A651"},
+                       headers=H).status_code == 401

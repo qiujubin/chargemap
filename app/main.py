@@ -6,6 +6,7 @@
 - 站点信息任何人可改，改动作进 station_history；评价只能删自己的（管理员除外）；
 - 写操作要求自定义头 X-Requested-With: fetch（防跨站表单/简单请求伪造）。
 """
+import io
 import json
 import os
 import uuid
@@ -34,6 +35,46 @@ app.mount("/media", StaticFiles(directory=config.PHOTO_DIR), name="media")
 app.include_router(amap_proxy.router)
 
 TAG_MAP = {t["k"]: t for t in config.REVIEW_TAGS}
+
+
+def _user_avatar(conn, uid):
+    if not uid:
+        return None
+    u = conn.execute("SELECT avatar FROM users WHERE id=?", (uid,)).fetchone()
+    return u["avatar"] if u else None
+
+
+def _set_avatar(conn, uid, value):
+    """更新头像；旧的头像照片文件一并删除。"""
+    old = conn.execute("SELECT avatar FROM users WHERE id=?", (uid,)).fetchone()["avatar"]
+    if old:
+        try:
+            d = json.loads(old)
+            if d.get("t") == "file":
+                try:
+                    os.remove(os.path.join(config.PHOTO_DIR, d["f"]))
+                except OSError:
+                    pass
+        except Exception:
+            pass
+    conn.execute("UPDATE users SET avatar=? WHERE id=?", (value, uid))
+
+
+def _avatar_file_save(uid, raw):
+    """照片头像：校验 -> 居中方裁 -> 256px JPEG。"""
+    try:
+        img = Image.open(io.BytesIO(raw))
+        img.verify()
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+    except Exception:
+        raise HTTPException(422, "只支持 JPG/PNG/WebP 图片")
+    w, h = img.size
+    side = min(w, h)
+    left, top = (w - side) // 2, (h - side) // 2
+    img = img.crop((left, top, left + side, top + side)).resize((256, 256))
+    name = f"av_{uid}_{uuid.uuid4().hex[:8]}.jpg"
+    img.save(os.path.join(config.PHOTO_DIR, name), "JPEG", quality=85)
+    return name
 
 
 @app.on_event("startup")
@@ -129,6 +170,7 @@ def _check_station(d: StationIn, creating: bool):
 def _station_dict(conn, row):
     d = dict(row)
     d["creator"] = user_of(conn, row)
+    d["creator_avatar"] = _user_avatar(conn, row["created_by_user"])
     return d
 
 
@@ -139,7 +181,8 @@ def _review_dict(conn, row, sess_token=""):
     return {
         "id": row["id"], "station_id": row["station_id"], "stars": row["stars"],
         "tags": tags, "body": row["body"],
-        "author": user_of(conn, row), "created_at": row["created_at"],
+        "author": user_of(conn, row), "author_avatar": _user_avatar(conn, row["created_by_user"]),
+        "created_at": row["created_at"],
         "mine": bool(sess_token) and row["created_by_session"] == sess_token,
         "photos": photos,
     }
@@ -533,8 +576,8 @@ def api_mine(sess=Depends(get_session)):
 @app.get("/api/auth/me")
 def api_me(sess=Depends(get_session)):
     u = current_user(sess)
-    return {"user": {"id": u["id"], "username": u["username"],
-                     "display_name": u["display_name"], "is_admin": bool(u["is_admin"])} if u else None}
+    return {"user": {"id": u["id"], "username": u["username"], "display_name": u["display_name"],
+                     "is_admin": bool(u["is_admin"]), "avatar": u["avatar"]} if u else None}
 
 
 @app.post("/api/auth/register")
@@ -577,6 +620,47 @@ def api_logout(sess=Depends(write_session)):
     with get_db() as conn:
         conn.execute("UPDATE sessions SET user_id=NULL WHERE token=?", (sess["token"],))
     return {"ok": True}
+
+
+# ---------------- 头像 ----------------
+
+class AvatarPresetIn(BaseModel):
+    e: str  # emoji
+    c: str  # 背景色 #RRGGBB
+
+
+@app.post("/api/avatar")
+async def api_avatar_upload(request: Request, file: UploadFile = File(...),
+                            sess=Depends(write_session)):
+    u = current_user(sess)
+    if not u:
+        raise HTTPException(401, "匿名身份没有头像，先登录或注册")
+    rate_limit("upload", sess["token"])
+    raw = await file.read()
+    if len(raw) > config.PHOTO_MAX_BYTES:
+        raise HTTPException(422, "图片请小于 5MB")
+    name = _avatar_file_save(u["id"], raw)
+    value = json.dumps({"t": "file", "f": name}, ensure_ascii=False)
+    with get_db() as conn:
+        _set_avatar(conn, u["id"], value)
+        log_audit(conn, u["display_name"], "avatar_update", "photo")
+    return {"ok": True, "avatar": value}
+
+
+@app.post("/api/avatar/preset")
+def api_avatar_preset(request: Request, d: AvatarPresetIn, sess=Depends(write_session)):
+    import re
+    u = current_user(sess)
+    if not u:
+        raise HTTPException(401, "匿名身份没有头像，先登录或注册")
+    e = d.e.strip()[:8]
+    if not e or not re.fullmatch(r"#[0-9a-fA-F]{6}", d.c.strip()):
+        raise HTTPException(422, "头像参数不合法")
+    value = json.dumps({"t": "preset", "e": e, "c": d.c.strip()}, ensure_ascii=False)
+    with get_db() as conn:
+        _set_avatar(conn, u["id"], value)
+        log_audit(conn, u["display_name"], "avatar_update", f"preset {e}")
+    return {"ok": True, "avatar": value}
 
 
 # ---------------- 管理 ----------------
