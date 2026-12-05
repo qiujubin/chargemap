@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+__pycache__
+*.pyc
+data/
+exports/
+tests/
+tools/
+deploy/
+docker-compose.yml
+Dockerfile
+.dockerignore
+README.md
+启动.bat
+防火墙放行.bat

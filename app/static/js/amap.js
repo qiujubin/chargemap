@@ -1,0 +1,99 @@
+// 高德 JS API 2.0 加载与轻封装
+// 安全密钥不进前端：浏览器只配 serviceHost 指向本站代理（高德官方推荐方式）
+import { state } from "./store.js";
+import { amapProxy } from "./api.js";
+
+let _AMap = null;
+let _loading = null;
+
+export function amapConfigured() {
+  return !!(state.config && state.config.amap_key);
+}
+
+export function loadAMap() {
+  if (_AMap) return Promise.resolve(_AMap);
+  if (_loading) return _loading;
+  _loading = (async () => {
+    if (!amapConfigured()) throw new Error("尚未配置高德 Key：复制 .env.example 为 .env，填入 AMAP_KEY 与 AMAP_SECRET");
+    // 必须在 JS API 加载前设置
+    window._AMapSecurityConfig = { serviceHost: location.origin + "/_AMapService" };
+    await injectScript("https://webapi.amap.com/loader.js");
+    const AMap = await window.AMapLoader.load({
+      key: state.config.amap_key,
+      version: "2.0",
+      plugins: ["AMap.Scale"],
+    });
+    _AMap = AMap;
+    return AMap;
+  })();
+  _loading.catch(() => { _loading = null; });
+  return _loading;
+}
+
+export function loadCluster(map) {
+  return new Promise((resolve) => {
+    map.plugin(["AMap.MarkerCluster"], () => resolve());
+  });
+}
+
+function injectScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) return resolve();
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("高德脚本加载失败，请检查网络"));
+    document.head.append(s);
+  });
+}
+
+function parseLoc(loc) {
+  if (!loc) return null;
+  if (typeof loc === "string") {
+    const [a, b] = loc.split(",");
+    if (!a || !b) return null;
+    return { lng: +a, lat: +b };
+  }
+  const lng = loc.lng || loc.x, lat = loc.lat || loc.y;
+  return lng && lat ? { lng: +lng, lat: +lat } : null;
+}
+
+// 输入提示（选点搜地点）——走代理，服务端有缓存与月额度保护
+export async function poiTips(kw, city) {
+  const d = await amapProxy("v3/assistant/inputtips", { keywords: kw, city: city || "" });
+  const tips = (d.tips || []).map((t) => {
+    const loc = parseLoc(t.location);
+    return loc ? { name: t.name, district: t.district || "", address: t.address || "", ...loc } : null;
+  }).filter(Boolean);
+  return tips.slice(0, 8);
+}
+
+// 逆地理：坐标 -> 地址 / 区划 / 附近POI名（用于自动填表）
+export async function regeo(lng, lat) {
+  const d = await amapProxy("v3/geocode/regeo", {
+    location: `${(+lng).toFixed(6)},${(+lat).toFixed(6)}`, extensions: "all",
+  });
+  const r = d.regeocode || {};
+  const ac = r.addressComponent || {};
+  let city = ac.city || "";
+  if (city.startsWith("[")) city = ""; // 直辖市返回 []
+  const pois = Array.isArray(r.pois) ? r.pois : [];
+  return {
+    province: ac.province || "",
+    city: city === ac.province ? "" : city, // 直辖市 city 与 province 相同时不重复填
+    district: ac.district || "",
+    address: typeof r.formatted_address === "string" ? r.formatted_address : "",
+    suggestName: pois.length ? pois[0].name : "",
+  };
+}
+
+// IP 定位（HTTP 环境的兜底；精度到城市级）
+export async function ipLocate() {
+  const d = await amapProxy("v3/ip", {});
+  const rect = d.rectangle || "";
+  if (!rect) return null;
+  const [a, b] = rect.split(";");
+  const [lng1, lat1] = a.split(",").map(Number);
+  const [lng2, lat2] = b.split(",").map(Number);
+  return { lng: (lng1 + lng2) / 2, lat: (lat1 + lat2) / 2, city: d.city || "", precise: false };
+}

@@ -1,0 +1,16 @@
+services:
+  chargemap:
+    build: .
+    image: chargemap:latest
+    container_name: chargemap
+    ports:
+      - "8510:8510"
+    volumes:
+      # 数据库与上传照片落在宿主机 ./data，升级镜像不丢数据
+      - ./data:/app/data
+    # 高德 Key 等配置从 .env 读入
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Shanghai
+    restart: unless-stopped

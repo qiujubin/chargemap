@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#00A651">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="充电站">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<title>充电站地图</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <div id="boot" class="boot"><div class="boot-bolt">⚡</div><div class="boot-name">充电站地图</div></div>
+
+  <!-- 桌面顶栏（手机隐藏） -->
+  <header id="deskBar" class="hidden">
+    <div class="desk-brand">⚡ 充电站地图</div>
+    <nav class="desk-nav">
+      <a href="#/" data-nav="map">地图</a>
+      <a href="#/mine" data-nav="mine">我的</a>
+      <a href="#/admin" data-nav="admin" id="deskAdmin" class="hidden">管理</a>
+    </nav>
+  </header>
+
+  <!-- 地图页（常驻） -->
+  <div id="mapPage">
+    <div id="mapView"></div>
+    <div id="mapFallback" class="hidden"></div>
+
+    <div id="topBar">
+      <div class="searchwrap">
+        <i data-lucide="search"></i>
+        <input id="searchInput" type="search" placeholder="搜站点 / 品牌 / 地址" autocomplete="off">
+        <button id="searchClear" class="hidden" type="button"><i data-lucide="x"></i></button>
+      </div>
+      <div id="filterRow"></div>
+      <div id="searchDrop" class="hidden"></div>
+    </div>
+
+    <div id="wxHint" class="hidden">
+      <i data-lucide="info"></i>
+      <span>微信内无法唤起导航 App，点右上角 ··· 选择「在浏览器打开」后可用导航</span>
+      <button id="wxHintOk" type="button">知道了</button>
+    </div>
+
+    <div id="fabCol">
+      <button id="locateBtn" class="fab" type="button" title="回到当前位置"><i data-lucide="locate-fixed"></i></button>
+      <button id="addBtn" class="fab primary" type="button" title="标记充电站"><i data-lucide="plus"></i></button>
+    </div>
+
+    <div id="pickerBar" class="hidden">
+      <div class="picker-loc" id="pickerLoc">拖动地图选点…</div>
+      <div class="picker-btns">
+        <button id="pickerCancel" class="btn ghost" type="button">取消</button>
+        <button id="pickerSearch" class="btn ghost" type="button">搜地点</button>
+        <button id="pickerHere" class="btn ghost" type="button">用当前位置</button>
+        <button id="pickerNext" class="btn primary" type="button">下一步</button>
+      </div>
+    </div>
+    <div id="crosshair" class="hidden"></div>
+  </div>
+
+  <!-- 底部抽屉（详情/表单） -->
+  <div id="sheetRoot"></div>
+
+  <!-- 全屏页面（我的 / 管理） -->
+  <div id="pageRoot" class="hidden"></div>
+
+  <nav id="tabbar">
+    <a data-tab="map" href="#/"><i data-lucide="map"></i><span>地图</span></a>
+    <a data-tab="mine" href="#/mine"><i data-lucide="user"></i><span>我的</span></a>
+  </nav>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot"></div>
+  <div id="imgLayer" class="hidden"></div>
+
+  <script src="/static/vendor/lucide.min.js"></script>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
