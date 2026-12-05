@@ -223,8 +223,94 @@ def parse_feiyi(wb):
     return recs
 
 
+def parse_quanju(wb):
+    """③充电地点全景：车队全量历史清单（运营商多样、企业账户状态来自特来电垫付表）。
+    仅收能对上 POI 的；特来电站的企业账户以垫付状态表为准。"""
+    ws = wb["充电地点全景"]
+    rows = list(ws.iter_rows(values_only=True))
+    # 特来电垫付状态表 -> {电站名: (corp_account, corp_note)}
+    corp_map = {}
+    if "特来电垫付状态" in wb.sheetnames:
+        st_ws = wb["特来电垫付状态"]
+        status_note = {
+            "已切企业": ("yes", "特来电企业账户已切换（此前有个人垫付，2026-12 状态）"),
+            "并存": ("yes", "企业账户与个人垫付并存，以现场为准（2026-12 状态）"),
+            "仍需个人垫付": ("no", "特来电暂未切企业账户，需扫码个人垫付（2026-12-05 状态）"),
+        }
+        for r in st_ws.iter_rows(min_row=2, values_only=True):
+            if not r or not r[1]:
+                continue
+            sname = str(r[1]).strip()
+            status = str(r[11] or "")
+            for key, (acc, note) in status_note.items():
+                if key in status:
+                    corp_map[sname] = (acc, note)
+                    break
+
+    def find_corp(station_name):
+        # 精确 -> 包含 -> LCS>=6（垫付表站名与全景站名可能有前后缀差异）
+        if station_name in corp_map:
+            return corp_map[station_name]
+        best, best_score = None, 0
+        for sname, val in corp_map.items():
+            a = clean_name(station_name)
+            b = clean_name(sname)
+            score = lcs_len(a, b)
+            if score > best_score:
+                best, best_score = val, score
+        if best and best_score >= 6:
+            return best
+        return None
+
+    recs = []
+    for r in rows[1:]:
+        if not r or not r[1]:
+            continue
+        name = str(r[1]).strip()
+        no_poi = name.startswith("（无充电站POI）")
+        if no_poi:
+            name = name.replace("（无充电站POI）", "").strip()
+        prov, city, dist = str(r[3] or "").strip(), str(r[4] or "").strip(), str(r[5] or "").strip()
+        hwy = str(r[6] or "").strip() == "是"
+        brand = str(r[2] or "").strip() or "未知"
+        cars = num(r[8])
+        lcv_med, hcv_med, hcv_n = num(r[12]), num(r[13]), num(r[14])
+        est_med, est_peak = num(r[15]), num(r[16])
+        recon, recon_n = num(r[17]), num(r[18])
+        max_power = recon or est_peak or est_med or hcv_med or lcv_med
+        parts = [p for p in [
+            f"估算峰值{est_peak:g}kW" if est_peak else "",
+            f"重卡中位{hcv_med:g}kW" if hcv_med else "",
+            f"轻卡中位{lcv_med:g}kW" if lcv_med else "",
+            f"对账实测{recon:g}kW" if recon else ""] if p]
+        # 企业账户：仅特来电有垫付状态数据；其他运营商未知
+        if brand == "特来电":
+            corp = find_corp(name)
+            if corp:
+                corp_account, corp_note = corp
+            else:
+                corp_account, corp_note = "unknown", "特来电企业账户状态未知，以现场为准"
+        else:
+            corp_account, corp_note = "unknown", ""
+        remark = "⚡高速服务区站点" if hwy else ""
+        recs.append({
+            "name": name, "prov": prov, "city": city, "dist": dist,
+            "addr": "", "lng": None, "lat": None, "gun_count": None,
+            "brand": brand,
+            "corp_account": corp_account, "corp_note": corp_note,
+            "max_power": max_power, "power_note": "；".join(parts),
+            "truck_ok": "yes" if (hcv_n or 0) > 0 else "unknown",
+            "truck_note": "重卡实测充电" if (hcv_n or 0) > 0 else "",
+            "remark": remark,
+            "_no_poi": no_poi,
+        })
+    return recs
+
+
 def parse_any(xlsx):
     wb = openpyxl.load_workbook(xlsx, read_only=True, data_only=True)
+    if "充电地点全景" in wb.sheetnames:
+        return parse_quanju(wb), "quanju(充电地点全景·POI匹配导入)"
     if "电站汇总(分车型)" in wb.sheetnames:
         return parse_teled(wb), "teled(电站汇总·分车型)"
     if "电站汇总" in wb.sheetnames:
@@ -232,7 +318,7 @@ def parse_any(xlsx):
         head = " | ".join(str(c.value or "") for c in next(ws.iter_rows(min_row=1, max_row=1)))
         if "经纬度" in head:
             return parse_feiyi(wb), "feiyi(电站汇总·自带坐标)"
-    sys.exit("未识别的 sheet 格式（需要「电站汇总(分车型)」或含经纬度列的「电站汇总」）")
+    sys.exit("未识别的 sheet 格式（需要「充电地点全景」「电站汇总(分车型)」或含经纬度列的「电站汇总」）")
 
 
 def main():
@@ -241,6 +327,7 @@ def main():
     fix = "--fix" in sys.argv  # 按站名匹配已导入站点，原地修正
 
     recs, fmt = parse_any(xlsx)
+    quanju = fmt.startswith("quanju")
     print(f"格式[{fmt}] 解析到 {len(recs)} 个电站")
 
     c = httpx.Client(base_url=base, timeout=20, headers={"X-Requested-With": "fetch"})
@@ -253,13 +340,25 @@ def main():
     existing = c.get("/api/stations").json()["items"]
     print(f"现有站点 {len(existing)} 个（用于去重/修正）")
 
-    ok = skip = fail = 0
+    ok = skip = fail = updated = 0
     failures = []
+    unmatched = []
     for i, rec in enumerate(recs, start=3):
         name = rec["name"]
 
-        # 定位：自带坐标 > POI 搜索 > 地理编码
-        if rec["lng"] and rec["lat"]:
+        # 全景模式：只收能对上 POI 的站
+        if quanju:
+            if rec.get("_no_poi"):
+                unmatched.append((i, name, "平台已标注无充电站POI"))
+                print(f"  [-] 行{i} {name}: 无POI，跳过")
+                continue
+            res = poi_search(name, rec["city"])
+            if res is None:
+                unmatched.append((i, name, "高德POI未匹配到同名充电站"))
+                print(f"  [?] 行{i} {name}: POI未匹配")
+                continue
+            lng, lat, src = res
+        elif rec["lng"] and rec["lat"]:
             lng, lat, src = rec["lng"], rec["lat"], "自带坐标"
         else:
             res = resolve_location(name, rec["prov"], rec["city"], rec["dist"], rec["addr"])
@@ -282,14 +381,14 @@ def main():
         payload = {
             "name": name, "lng": lng, "lat": lat,
             "province": rec["prov"], "city": rec["city"], "district": rec["district"],
-            "address": rec["addr"], "brand": rec["brand"], "corp_account": "yes",
+            "address": rec["addr"], "brand": rec["brand"], "corp_account": rec["corp_account"],
             "corp_note": rec["corp_note"], "corp_confirmed_at": None,
             "max_power": rec["max_power"], "power_note": rec["power_note"],
             "gun_count": rec["gun_count"], "truck_ok": rec["truck_ok"],
             "truck_note": rec["truck_note"], "remark": rec["remark"],
         }
 
-        # --fix：同名站已存在 -> 原地修正
+        # --fix：同名站已存在 -> 原地修正（全量字段）
         match = next((s for s in existing if s["name"] == name), None)
         if fix and match and not dry:
             resp = c.put(f"/api/stations/{match['id']}", json=payload)
@@ -302,6 +401,35 @@ def main():
                 failures.append((i, name, resp.text[:120]))
                 print(f"  [x] 行{i} {name}: {resp.text[:120]}")
             time.sleep(0.4)
+            continue
+
+        # 全景模式：同名站已存在 -> 特来电按最新垫付状态更新企业账户；其余跳过
+        if quanju and match:
+            if rec["corp_account"] != "unknown":
+                if not dry:
+                    detail = c.get(f"/api/stations/{match['id']}").json()["station"]
+                    fields = ["name", "lng", "lat", "province", "city", "district", "address",
+                              "brand", "max_power", "power_note", "gun_count", "corp_account",
+                              "corp_note", "truck_ok", "truck_note", "height_limit", "parking",
+                              "price_note", "open_hours", "phone", "remark"]
+                    payload_full = {k: detail[k] for k in fields}
+                    payload_full["corp_account"] = rec["corp_account"]
+                    payload_full["corp_note"] = rec["corp_note"]
+                    resp = c.put(f"/api/stations/{match['id']}", json=payload_full)
+                    if resp.status_code == 200:
+                        updated += 1
+                        print(f"  [u] 行{i} {name}: #{match['id']} 企业账户状态 -> {rec['corp_account']}")
+                    else:
+                        fail += 1
+                        failures.append((i, name, resp.text[:120]))
+                        print(f"  [x] 行{i} {name}: {resp.text[:120]}")
+                    time.sleep(0.4)
+                else:
+                    updated += 1
+                    print(f"  [u] 行{i} {name}: 已存在，将更新企业账户 -> {rec['corp_account']}")
+            else:
+                skip += 1
+                print(f"  [=] 行{i} {name}: 已存在 #{match['id']}，跳过")
             continue
 
         # 新建：与现有站 80m 内且同名 -> 跳过
@@ -330,9 +458,13 @@ def main():
             print(f"  [x] 行{i} {name}: {resp.text[:120]}")
         time.sleep(0.4)
 
-    print(f"\n完成：处理 {ok}，跳过 {skip}，失败 {fail}")
+    print(f"\n完成：处理 {ok}，更新 {updated}，跳过 {skip}，失败 {fail}")
     for i, name, why in failures:
         print(f"  失败 行{i} {name}: {why}")
+    if unmatched:
+        print(f"\n未匹配 POI 的 {len(unmatched)} 个站（未导入）：")
+        for i, name, why in unmatched:
+            print(f"  行{i} {name} —— {why}")
 
 
 if __name__ == "__main__":
