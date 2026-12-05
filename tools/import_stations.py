@@ -1,15 +1,19 @@
 # -*- coding: utf-8 -*-
-"""充电桩清单 Excel 批量导入（针对「电站汇总(分车型)」sheet，workbuddy 账单分析产物）。
+"""充电桩清单 Excel 批量导入（workbuddy 账单分析产物）。
+
+支持两种格式（自动检测 sheet）：
+  ①「电站汇总(分车型)」：特来电/多运营商清单，无坐标 -> POI 搜索优先 + 地址地理编码兜底
+  ②「电站汇总」且含「经纬度」列：非一等自带坐标清单 -> 直接用坐标，缺省市区用逆地理补
 
 用法：
-  python tools/import_stations.py <xlsx路径> <API地址> <用户名> <密码> [--dry-run]
+  python tools/import_stations.py <xlsx路径> <API地址> <用户名> <密码> [--dry-run] [--fix]
 例：
-  python tools/import_stations.py 充电桩清单_20261205_v3.xlsx http://119.91.203.134:8510 admin ****
+  python tools/import_stations.py 充电桩清单.xlsx http://119.91.203.134:8510 admin **** --fix
 
-流程：解析行 -> 拼省市区地址调高德地理编码（Web服务 Key，读项目 .env）->
-近距同名去重 -> POST /api/stations。约 0.4s/站（地理编码 QPS 限制）。
+--fix：按站名匹配已导入站点，原地修正（用于坐标纠偏）。
 """
 import os
+import re
 import sys
 import time
 
@@ -49,15 +53,35 @@ def geocode(query):
     return None
 
 
+def regeo(lng, lat):
+    """逆地理：补省份/城市（自带坐标清单往往缺省市列）。注意 API 实际返回键是单数 regeocode。"""
+    try:
+        r = httpx.get("https://restapi.amap.com/v3/geocode/regeo",
+                      params={"key": config.AMAP_WEB_KEY,
+                              "location": f"{lng:.6f},{lat:.6f}"}, timeout=10)
+        d = r.json()
+        r0 = d.get("regeocode")
+        if r0 is None:
+            rcs = d.get("regeocodes") or []
+            r0 = rcs[0] if rcs else None
+        if r0:
+            ac = r0.get("addressComponent", {})
+            city = ac.get("city") or ""
+            if isinstance(city, list) or city == ac.get("province", ""):
+                city = ""
+            return str(ac.get("province") or ""), str(city), str(ac.get("district") or "")
+    except Exception:
+        pass
+    return "", "", ""
+
+
 def clean_name(name):
     """去掉【重卡大巴可用】这类前缀和（重卡可充）这类后缀，提高 POI 命中率。"""
-    import re
     return re.sub(r"【[^】]*】", "", re.sub(r"（[^）]*）", "", name)).strip()
 
 
 def lcs_len(a, b):
-    """最长公共连续子串长度（用于判断 POI 候选与站名是否真的同一个站）。"""
-    import re as _re
+    """最长公共连续子串长度（判断 POI 候选与站名是否真的同一个站）。"""
     if not a or not b:
         return 0
     m = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
@@ -111,16 +135,113 @@ def resolve_location(name, prov, city, dist, addr):
     return poi_search(name, city) or geocode(f"{prov}{city}{dist}{addr}")
 
 
+# ---------------- 两种 sheet 解析为统一 record ----------------
+
+def parse_teled(wb):
+    """①电站汇总(分车型)：特来电/多运营商清单（无坐标）。"""
+    ws = wb["电站汇总(分车型)"]
+    rows = list(ws.iter_rows(values_only=True))
+    recs = []
+    for r in rows[2:]:
+        if not r or not r[4]:
+            continue
+        name = str(r[4]).strip()
+        prov, city, dist = str(r[1] or "").strip(), str(r[2] or "").strip(), str(r[3] or "").strip()
+        addr = str(r[20] or "").strip()
+        conf = str(r[21] or "").strip()
+        p42n, p42a, p42pk = num(r[5]), num(r[6]), num(r[7])
+        p78n, p78a, p78pk, p78p90 = num(r[8]), num(r[9]), num(r[10]), num(r[11])
+        judge = str(r[14] or "").strip()
+        hwy = str(r[19] or "").strip() == "是"
+        max_power = p78pk or p78p90 or p42pk
+        parts = [p for p in [judge,
+                             f"4.2米实测均值{p42a:g}kW" if p42a else "",
+                             f"7.8米实测均值{p78a:g}kW" if p78a else "",
+                             f"7.8米P90 {p78p90:g}kW" if p78p90 else ""] if p]
+        remark = "⚡高速服务区站点" if hwy else ""
+        if conf and conf != "高":
+            remark = (remark + "；" if remark else "") + f"定位精度：{conf}"
+        recs.append({
+            "name": name, "prov": prov, "city": city, "dist": dist, "addr": addr,
+            "lng": None, "lat": None, "gun_count": None,
+            "brand": "特来电", "corp_note": "特来电企业账户实测可用（2026-11 账单口径）",
+            "max_power": max_power, "power_note": "；".join(parts),
+            "truck_ok": "yes" if (p78n or 0) > 0 else "unknown",
+            "truck_note": ("7.8米中卡实测充电" if (p78n or 0) > 0
+                           else ("4.2米轻卡实测充电" if (p42n or 0) > 0 else "")),
+            "remark": remark,
+        })
+    return recs
+
+
+def parse_feiyi(wb):
+    """②电站汇总（含经纬度列）：非一等自带坐标清单（单行表头）。"""
+    ws = wb["电站汇总"]
+    rows = list(ws.iter_rows(values_only=True))
+    recs = []
+    for r in rows[1:]:
+        if not r or not r[1]:
+            continue
+        name_raw = str(r[1]).strip()
+        srv = str(r[2] or "").strip()
+        dist = str(r[3] or "").strip()
+        guns = num(r[6])
+        car_avg, car_peak = num(r[11]), num(r[14])
+        gun_peak = num(r[16])
+        price = num(r[10])
+        # 名称列常被截断（如"…广州方"），用服务站列重组干净名称
+        name = name_raw
+        if not name.endswith("）"):
+            loc = srv.split()[-1] if " " in srv else srv
+            m = re.match(r"(.+?)（(.+)）", loc)
+            if m:
+                name = f"非一重卡超级充电站（{m.group(1)}{m.group(2)}）"
+        # 自带坐标
+        lng = lat = None
+        raw = str(r[21] or "").replace("，", ",")
+        if "," in raw:
+            try:
+                a, b = raw.split(",")
+                lng, lat = float(a.strip()), float(b.strip())
+            except ValueError:
+                pass
+        max_power = car_peak
+        parts = [p for p in [
+            f"车端峰值{car_peak:g}kW" if car_peak else "",
+            f"车端均值{car_avg:g}kW" if car_avg else "",
+            f"单枪峰值{gun_peak:g}kW" if gun_peak else "",
+            f"电价约{price:g}元/度" if price else ""] if p]
+        recs.append({
+            "name": name, "prov": "", "city": "", "dist": dist,
+            "addr": srv or name_raw, "lng": lng, "lat": lat,
+            "gun_count": int(guns) if guns else None,
+            "brand": "非一", "corp_note": "非一平台企业账户实测可用（2026-11~12 账单口径）",
+            "max_power": max_power, "power_note": "；".join(parts),
+            "truck_ok": "yes", "truck_note": "7.8米中卡实测充电",
+            "remark": "⚡高速服务区站点",
+        })
+    return recs
+
+
+def parse_any(xlsx):
+    wb = openpyxl.load_workbook(xlsx, read_only=True, data_only=True)
+    if "电站汇总(分车型)" in wb.sheetnames:
+        return parse_teled(wb), "teled(电站汇总·分车型)"
+    if "电站汇总" in wb.sheetnames:
+        ws = wb["电站汇总"]
+        head = " | ".join(str(c.value or "") for c in next(ws.iter_rows(min_row=1, max_row=1)))
+        if "经纬度" in head:
+            return parse_feiyi(wb), "feiyi(电站汇总·自带坐标)"
+    sys.exit("未识别的 sheet 格式（需要「电站汇总(分车型)」或含经纬度列的「电站汇总」）")
+
+
 def main():
     xlsx, base, user, pw = sys.argv[1], sys.argv[2].rstrip("/"), sys.argv[3], sys.argv[4]
     dry = "--dry-run" in sys.argv
-    fix = "--fix" in sys.argv  # 按站名匹配已导入站点，原地修正坐标
+    fix = "--fix" in sys.argv  # 按站名匹配已导入站点，原地修正
 
-    wb = openpyxl.load_workbook(xlsx, read_only=True, data_only=True)
-    ws = wb["电站汇总(分车型)"]
-    rows = list(ws.iter_rows(values_only=True))
-    data = [r for r in rows[2:] if r and r[4]]
-    print(f"解析到 {len(data)} 个电站")
+    recs, fmt = parse_any(xlsx)
+    print(f"格式[{fmt}] 解析到 {len(recs)} 个电站")
 
     c = httpx.Client(base_url=base, timeout=20, headers={"X-Requested-With": "fetch"})
     if not dry:
@@ -134,48 +255,41 @@ def main():
 
     ok = skip = fail = 0
     failures = []
-    for i, r in enumerate(data, start=3):
-        name = str(r[4]).strip()
-        prov, city, dist = str(r[1] or "").strip(), str(r[2] or "").strip(), str(r[3] or "").strip()
-        addr = str(r[20] or "").strip()
-        p42n, p42a, p42pk = num(r[5]), num(r[6]), num(r[7])
-        p78n, p78a, p78pk, p78p90 = num(r[8]), num(r[9]), num(r[10]), num(r[11])
-        judge = str(r[14] or "").strip()
-        hwy = str(r[19] or "").strip() == "是"
-        conf = str(r[21] or "").strip()
+    for i, rec in enumerate(recs, start=3):
+        name = rec["name"]
 
-        max_power = p78pk or p78p90 or p42pk
-        parts = [p for p in [judge,
-                             f"4.2米实测均值{p42a:g}kW" if p42a else "",
-                             f"7.8米实测均值{p78a:g}kW" if p78a else "",
-                             f"7.8米P90 {p78p90:g}kW" if p78p90 else ""] if p]
-        truck_ok = "yes" if (p78n or 0) > 0 else "unknown"
-        truck_note = ("7.8米中卡实测充电" if truck_ok == "yes"
-                      else ("4.2米轻卡实测充电" if (p42n or 0) > 0 else ""))
-        remark = "⚡高速服务区站点" if hwy else ""
-        if conf and conf != "高":
-            remark = (remark + "；" if remark else "") + f"定位精度：{conf}"
+        # 定位：自带坐标 > POI 搜索 > 地理编码
+        if rec["lng"] and rec["lat"]:
+            lng, lat, src = rec["lng"], rec["lat"], "自带坐标"
+        else:
+            res = resolve_location(name, rec["prov"], rec["city"], rec["dist"], rec["addr"])
+            if res is None:
+                fail += 1
+                failures.append((i, name, "POI 搜索与地理编码均失败"))
+                print(f"  [x] 行{i} {name}: 定位失败")
+                continue
+            lng, lat, src = res
 
-        res = resolve_location(name, prov, city, dist, addr)
-        if res is None:
-            fail += 1
-            failures.append((i, name, "POI 搜索与地理编码均失败"))
-            print(f"  [x] 行{i} {name}: 定位失败")
-            continue
-        lng, lat, src = res
+        # 自带坐标清单常缺省市 -> 逆地理补全
+        rec.setdefault("district", rec.get("dist", ""))
+        if not rec["city"]:
+            rec["prov"], rec["city"], rec["district"] = regeo(lng, lat)
+            time.sleep(0.35)
+        if not rec["district"]:
+            rec["district"] = rec.get("dist", "")
+        rec["lng"], rec["lat"] = lng, lat
 
         payload = {
             "name": name, "lng": lng, "lat": lat,
-            "province": prov, "city": city, "district": dist, "address": addr,
-            "brand": "特来电", "corp_account": "yes",
-            "corp_note": "特来电企业账户实测可用（2026-11 账单口径）",
-            "corp_confirmed_at": None,
-            "max_power": max_power, "power_note": "；".join(parts),
-            "truck_ok": truck_ok, "truck_note": truck_note,
-            "remark": remark,
+            "province": rec["prov"], "city": rec["city"], "district": rec["district"],
+            "address": rec["addr"], "brand": rec["brand"], "corp_account": "yes",
+            "corp_note": rec["corp_note"], "corp_confirmed_at": None,
+            "max_power": rec["max_power"], "power_note": rec["power_note"],
+            "gun_count": rec["gun_count"], "truck_ok": rec["truck_ok"],
+            "truck_note": rec["truck_note"], "remark": rec["remark"],
         }
 
-        # --fix：同名站已存在 -> 原地修正坐标
+        # --fix：同名站已存在 -> 原地修正
         match = next((s for s in existing if s["name"] == name), None)
         if fix and match and not dry:
             resp = c.put(f"/api/stations/{match['id']}", json=payload)
@@ -202,8 +316,7 @@ def main():
             continue
         if dry:
             ok += 1
-            print(f"  [+] 行{i} {name}: ({lng:.4f},{lat:.4f}) {src} power={max_power}")
-            time.sleep(0.4)
+            print(f"  [+] 行{i} {name}: ({lng:.4f},{lat:.4f}) {src} power={rec['max_power']}")
             continue
 
         resp = c.post("/api/stations", json=payload)
