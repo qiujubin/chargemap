@@ -86,7 +86,9 @@ def _startup():
 async def _no_cache_static(request, call_next):
     response = await call_next(request)
     if request.url.path.startswith("/static") or request.url.path == "/":
-        response.headers["Cache-Control"] = "no-cache"
+        # no-store：升级后浏览器绝不使用旧 JS/CSS（no-cache 会被 ES module 缓存绕过，
+        # 曾导致新旧 JS 混用、直达详情聚焦失效一类"服务器正常用户异常"的疑难杂症）
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
