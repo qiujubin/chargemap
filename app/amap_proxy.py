@@ -33,6 +33,19 @@ def _month_key():
     return "amap_search_" + datetime.now().strftime("%Y%m")
 
 
+def _is_public_ip(ip: str) -> bool:
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        a, b, _, _ = (int(p) for p in parts)
+    except ValueError:
+        return False
+    private = (a == 10 or a == 127 or (a == 192 and b == 168)
+               or (a == 172 and 16 <= b <= 31) or (a == 100 and 64 <= b <= 127))
+    return not private
+
+
 def _search_budget_ok(conn):
     used = int(get_meta(conn, _month_key(), "0"))
     return used < config.SEARCH_MONTHLY_CAP
@@ -45,15 +58,27 @@ def _bump_search(conn):
 
 @router.get("/_AMapService/{path:path}")
 async def amap_service(path: str, request: Request):
-    if not config.AMAP_KEY:
+    if not (config.AMAP_KEY and config.AMAP_SECRET):
         return JSONResponse({"status": "0", "info": "AMAP_NOT_CONFIGURED"}, status_code=503)
     rate_limit("proxy", client_ip(request))
 
     params = dict(request.query_params)
-    params["jscode"] = config.AMAP_SECRET
-    if not path.startswith(STYLES_PREFIX):
-        # 手工发起的 restapi 调用需要 key；JS API 自带请求已有 key，不覆盖
+    if path.startswith(STYLES_PREFIX) or "key" in params:
+        # JS API 自己的调用（图面样式/内部服务）：自带 JS Key，追加安全密钥（官方代理模式）
+        params["jscode"] = config.AMAP_SECRET
         params.setdefault("key", config.AMAP_KEY)
+    else:
+        # 后端手工发起的 REST 调用：必须用「Web服务」平台的 Key（10009 平台不符），不带 jscode
+        if not config.AMAP_WEB_KEY:
+            return JSONResponse({
+                "status": "0", "info": "AMAP_WEB_KEY_MISSING",
+                "_hint": "在 .env 里补 AMAP_WEB_KEY（高德控制台的 Web服务 Key）"})
+        params["key"] = config.AMAP_WEB_KEY
+        # v3/ip 代查：把客户端公网 IP 显式传给高德（本机/内网地址则交给高德按来源判断）
+        if path.rstrip("/") == "v3/ip" and "ip" not in params:
+            cip = client_ip(request)
+            if _is_public_ip(cip):
+                params["ip"] = cip
 
     cacheable = any(m in path for m in SEARCH_MARKS + CHEAP_MARKS)
     ckey = path + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))

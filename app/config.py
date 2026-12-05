@@ -35,8 +35,9 @@ DB_PATH = os.path.join(DATA_DIR, "chargemap.db")
 
 # ---- 高德开放平台（Web端 JS API 的 key 与安全密钥）----
 # 密钥绝不进入前端：前端只通过 /_AMapService 代理访问需要密钥的服务
-AMAP_KEY = os.environ.get("AMAP_KEY", "").strip()
-AMAP_SECRET = os.environ.get("AMAP_SECRET", "").strip()
+AMAP_KEY = os.environ.get("AMAP_KEY", "").strip()          # Web端(JS API)：地图加载 + JS API 内部调用
+AMAP_SECRET = os.environ.get("AMAP_SECRET", "").strip()    # 上面这把 Key 的安全密钥
+AMAP_WEB_KEY = os.environ.get("AMAP_WEB_KEY", "").strip()  # Web服务：后端手工 REST 调用（平台必须匹配）
 # 搜索类（输入提示/POI 搜索）个人认证每月免费 5000 次；留余量到上限即停
 SEARCH_MONTHLY_CAP = int(os.environ.get("SEARCH_MONTHLY_CAP", "4500"))
 
