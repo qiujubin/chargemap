@@ -293,9 +293,16 @@ let pendingFocus = null; // 地图未就绪时挂起的聚焦请求（刷新/直
 
 function doFocus(st, sheetH) {
   try {
-    const targetY = Math.max(150, Math.round((window.innerHeight - sheetH) / 2));
-    const px = map.lngLatToContainer([st.lng, st.lat]);
-    map.panBy(0, targetY - px.y);
+    const z = map.getZoom();
+    if (z < 11) {
+      // 当前视野太远（如全国/省级）：放大到能看清桩的位置
+      map.setZoomAndCenter(13, [st.lng, st.lat]);
+    } else {
+      // 已有合适视野：只把站点平移到“抽屉上方可见区域”的中心
+      const targetY = Math.max(150, Math.round((window.innerHeight - sheetH) / 2));
+      const px = map.lngLatToContainer([st.lng, st.lat]);
+      map.panBy(0, targetY - px.y);
+    }
   } catch {
     map.setCenter([st.lng, st.lat]);
   }
