@@ -112,6 +112,7 @@ async function init() {
 }
 
 init().catch((e) => {
+  (window.__errs = window.__errs || []).push("init: " + ((e && e.stack) || (e && e.message) || String(e)));
   console.error(e);
   const b = $("boot");
   if (b) b.innerHTML = `<div style="padding:24px;text-align:center">启动失败：${e.message}</div>`;
