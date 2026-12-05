@@ -30,8 +30,10 @@ export function panTo(lng, lat, zoom) {
 /* ---------------- 初始化 ---------------- */
 
 export async function init() {
+  const log = (m) => { (window.__initlog = window.__initlog || []).push(m); };
   try {
     AMap = await loadAMap();
+    log("1-loaded");
   } catch (e) {
     showFallback(e.message);
     mapReadyResolve(false);
@@ -45,6 +47,7 @@ export async function init() {
     showIndoorMap: false,
     jogEnable: true,
   });
+  log("2-map-created");
   map.addControl(new AMap.Scale({ position: "LB" }));
   if (!v) {
     // 优先：自动适配到能看到全部站点；一个站点都没有时按 IP 城市级居中
@@ -61,17 +64,29 @@ export async function init() {
       } catch { /* 保持默认中心 */ }
     }
   }
+  log("3-view-set");
   map.on("moveend", () => saveView(map.getCenter(), map.getZoom()));
-  await loadCluster(map);
-  rebuildMarkers();
+  try {
+    await loadCluster(map);
+    log("4-cluster-loaded");
+  } catch (e) {
+    log("4-cluster-ERR:" + e.message);
+  }
+  try {
+    rebuildMarkers();
+    log("5-rebuilt");
+  } catch (e) {
+    log("5-rebuild-ERR:" + e.message);
+  }
   window.addEventListener("cm:stations", rebuildMarkers);
   window.addEventListener("cm:favs", rebuildMarkers);
   mapReadyResolve(true);
+  log("6-ready");
   // 补执行地图就绪前挂起的聚焦（刷新直达详情页）
   if (pendingFocus) {
     const p = pendingFocus;
     pendingFocus = null;
-    (window.__errs = window.__errs || []).push("consumeFocus id=" + p.st.id + " hash=" + location.hash);
+    log("7-consume " + p.st.id + " hash=" + location.hash);
     if (location.hash.startsWith(`#/station/${p.st.id}`)) doFocus(p.st, p.sheetH);
   }
 }
