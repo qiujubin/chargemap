@@ -224,44 +224,10 @@ def parse_feiyi(wb):
 
 
 def parse_quanju(wb):
-    """③充电地点全景：车队全量历史清单（运营商多样、企业账户状态来自特来电垫付表）。
-    仅收能对上 POI 的；特来电站的企业账户以垫付状态表为准。"""
+    """③充电地点全景：车队全量历史清单（运营商多样）。
+    仅收能对上 POI 的；特来电企业账户二元制：首批清单（已在库中）=可用，其余=只能个人垫付。"""
     ws = wb["充电地点全景"]
     rows = list(ws.iter_rows(values_only=True))
-    # 特来电垫付状态表 -> {电站名: (corp_account, corp_note)}
-    corp_map = {}
-    if "特来电垫付状态" in wb.sheetnames:
-        st_ws = wb["特来电垫付状态"]
-        status_note = {
-            "已切企业": ("yes", "特来电企业账户已切换（此前有个人垫付，2026-12 状态）"),
-            "并存": ("yes", "企业账户与个人垫付并存，以现场为准（2026-12 状态）"),
-            "仍需个人垫付": ("no", "特来电暂未切企业账户，需扫码个人垫付（2026-12-05 状态）"),
-        }
-        for r in st_ws.iter_rows(min_row=2, values_only=True):
-            if not r or not r[1]:
-                continue
-            sname = str(r[1]).strip()
-            status = str(r[11] or "")
-            for key, (acc, note) in status_note.items():
-                if key in status:
-                    corp_map[sname] = (acc, note)
-                    break
-
-    def find_corp(station_name):
-        # 精确 -> 包含 -> LCS>=6（垫付表站名与全景站名可能有前后缀差异）
-        if station_name in corp_map:
-            return corp_map[station_name]
-        best, best_score = None, 0
-        for sname, val in corp_map.items():
-            a = clean_name(station_name)
-            b = clean_name(sname)
-            score = lcs_len(a, b)
-            if score > best_score:
-                best, best_score = val, score
-        if best and best_score >= 6:
-            return best
-        return None
-
     recs = []
     for r in rows[1:]:
         if not r or not r[1]:
@@ -273,7 +239,6 @@ def parse_quanju(wb):
         prov, city, dist = str(r[3] or "").strip(), str(r[4] or "").strip(), str(r[5] or "").strip()
         hwy = str(r[6] or "").strip() == "是"
         brand = str(r[2] or "").strip() or "未知"
-        cars = num(r[8])
         lcv_med, hcv_med, hcv_n = num(r[12]), num(r[13]), num(r[14])
         est_med, est_peak = num(r[15]), num(r[16])
         recon, recon_n = num(r[17]), num(r[18])
@@ -283,13 +248,11 @@ def parse_quanju(wb):
             f"重卡中位{hcv_med:g}kW" if hcv_med else "",
             f"轻卡中位{lcv_med:g}kW" if lcv_med else "",
             f"对账实测{recon:g}kW" if recon else ""] if p]
-        # 企业账户：仅特来电有垫付状态数据；其他运营商未知
+        # 企业账户二元制：已入库的特来电站（首批清单）保持可用状态；
+        # 全景带来的新特来电站一律「只能个人垫付」；其他运营商未知
         if brand == "特来电":
-            corp = find_corp(name)
-            if corp:
-                corp_account, corp_note = corp
-            else:
-                corp_account, corp_note = "unknown", "特来电企业账户状态未知，以现场为准"
+            corp_account = "no"
+            corp_note = "特来电需扫码个人垫付（未开通企业账户）"
         else:
             corp_account, corp_note = "unknown", ""
         remark = "⚡高速服务区站点" if hwy else ""
@@ -403,33 +366,10 @@ def main():
             time.sleep(0.4)
             continue
 
-        # 全景模式：同名站已存在 -> 特来电按最新垫付状态更新企业账户；其余跳过
+        # 全景模式：同名站已存在 -> 保持现状跳过（首批特来电站的企业账户状态不动）
         if quanju and match:
-            if rec["corp_account"] != "unknown":
-                if not dry:
-                    detail = c.get(f"/api/stations/{match['id']}").json()["station"]
-                    fields = ["name", "lng", "lat", "province", "city", "district", "address",
-                              "brand", "max_power", "power_note", "gun_count", "corp_account",
-                              "corp_note", "truck_ok", "truck_note", "height_limit", "parking",
-                              "price_note", "open_hours", "phone", "remark"]
-                    payload_full = {k: detail[k] for k in fields}
-                    payload_full["corp_account"] = rec["corp_account"]
-                    payload_full["corp_note"] = rec["corp_note"]
-                    resp = c.put(f"/api/stations/{match['id']}", json=payload_full)
-                    if resp.status_code == 200:
-                        updated += 1
-                        print(f"  [u] 行{i} {name}: #{match['id']} 企业账户状态 -> {rec['corp_account']}")
-                    else:
-                        fail += 1
-                        failures.append((i, name, resp.text[:120]))
-                        print(f"  [x] 行{i} {name}: {resp.text[:120]}")
-                    time.sleep(0.4)
-                else:
-                    updated += 1
-                    print(f"  [u] 行{i} {name}: 已存在，将更新企业账户 -> {rec['corp_account']}")
-            else:
-                skip += 1
-                print(f"  [=] 行{i} {name}: 已存在 #{match['id']}，跳过")
+            skip += 1
+            print(f"  [=] 行{i} {name}: 已存在 #{match['id']}，跳过")
             continue
 
         # 新建：与现有站 80m 内且同名 -> 跳过
