@@ -134,8 +134,27 @@ function passFilters(st) {
 function rebuildMarkers() {
   if (!map || !AMap) return;
   const list = state.stations.filter(passFilters);
-  const points = list.map((st) => ({ lnglat: [st.lng, st.lat], st }));
   if (cluster) { cluster.setMap(null); cluster = null; }
+
+  // 聚合插件未就绪时退化为普通标记（量小完全够用），保证站点总能显示
+  if (!AMap.MarkerCluster) {
+    for (const st of list) {
+      const m = new AMap.Marker({
+        position: [st.lng, st.lat],
+        content: markerHtml(st),
+        offset: new AMap.Pixel(-18, -38),
+        label: {
+          content: `<div class="mk-label">${esc(st.name)}</div>`,
+          direction: "bottom", offset: new AMap.Pixel(0, 2),
+        },
+      });
+      m.on("click", () => { location.hash = `#/station/${st.id}`; });
+      map.add(m);
+    }
+    return;
+  }
+
+  const points = list.map((st) => ({ lnglat: [st.lng, st.lat], st }));
   cluster = new AMap.MarkerCluster(map, points, {
     gridSize: 64,
     renderMarker(ctx) {

@@ -23,7 +23,9 @@ export function loadAMap() {
     const AMap = await window.AMapLoader.load({
       key: state.config.amap_key,
       version: "1.4.15",
-      plugins: ["AMap.Scale"],
+      // 插件随 JS API 一次性预载：1.4 下 map.plugin 的回调偶发不触发，
+      // 预载由 loader 保证加载完成才返回，避免依赖回调时序
+      plugins: ["AMap.Scale", "AMap.MarkerCluster", "AMap.Geolocation"],
     });
     _AMap = AMap;
     return AMap;
@@ -33,8 +35,13 @@ export function loadAMap() {
 }
 
 export function loadCluster(map) {
+  // loader 已预载 MarkerCluster；这里只做兜底（回调不触发时 4s 超时放行）
+  if (window.AMap && window.AMap.MarkerCluster) return Promise.resolve();
   return new Promise((resolve) => {
-    map.plugin(["AMap.MarkerCluster"], () => resolve());
+    let done = false;
+    const fin = () => { if (!done) { done = true; resolve(); } };
+    map.plugin(["AMap.MarkerCluster"], fin);
+    setTimeout(fin, 4000);
   });
 }
 
