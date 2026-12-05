@@ -71,6 +71,7 @@ export async function init() {
   if (pendingFocus) {
     const p = pendingFocus;
     pendingFocus = null;
+    (window.__errs = window.__errs || []).push("consumeFocus id=" + p.st.id + " hash=" + location.hash);
     if (location.hash.startsWith(`#/station/${p.st.id}`)) doFocus(p.st, p.sheetH);
   }
 }
@@ -303,18 +304,23 @@ function doFocus(st, sheetH) {
       const px = map.lngLatToContainer([st.lng, st.lat]);
       map.panBy(0, targetY - px.y);
     }
-  } catch {
+  } catch (e) {
+    (window.__errs = window.__errs || []).push("doFocus view: " + e.message);
     map.setCenter([st.lng, st.lat]);
   }
-  clearHighlight();
-  hlMarker = new AMap.Marker({
-    position: [st.lng, st.lat],
-    content: '<div class="mk-hl"></div>',
-    offset: new AMap.Pixel(-23, -23),
-    zIndex: 220,
-    bubble: true,
-  });
-  map.add(hlMarker);
+  try {
+    clearHighlight();
+    hlMarker = new AMap.Marker({
+      position: [st.lng, st.lat],
+      content: '<div class="mk-hl"></div>',
+      offset: new AMap.Pixel(-23, -23),
+      zIndex: 220,
+      bubble: true,
+    });
+    map.add(hlMarker);
+  } catch (e) {
+    (window.__errs = window.__errs || []).push("doFocus marker: " + e.message);
+  }
 }
 
 // 详情打开：把站点平移到“抽屉上方可见区域”的中心 + 脉冲高亮环
