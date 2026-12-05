@@ -248,13 +248,18 @@ def parse_quanju(wb):
             f"重卡中位{hcv_med:g}kW" if hcv_med else "",
             f"轻卡中位{lcv_med:g}kW" if lcv_med else "",
             f"对账实测{recon:g}kW" if recon else ""] if p]
-        # 企业账户二元制：已入库的特来电站（首批清单）保持可用状态；
-        # 全景带来的新特来电站一律「只能个人垫付」；其他运营商未知
+        # 企业账户二元制（用户口径）：已入库的特来电站（首批清单）/非一/广东中石化=可用；
+        # 全景带来的其余站一律「个人支付」；同名已存在的在 main 里跳过，不会覆盖
         if brand == "特来电":
             corp_account = "no"
             corp_note = "特来电需扫码个人垫付（未开通企业账户）"
+        elif brand.startswith("非一"):
+            corp_account, corp_note = "yes", "非一平台企业账户实测可用"
+        elif ("中石化" in brand or "中国石化" in brand) and "广东" in prov:
+            corp_account, corp_note = "yes", "广东中石化企业账户可用"
         else:
-            corp_account, corp_note = "unknown", ""
+            corp_account = "no"
+            corp_note = "需个人扫码支付（未开通企业账户）"
         remark = "⚡高速服务区站点" if hwy else ""
         recs.append({
             "name": name, "prov": prov, "city": city, "dist": dist,
