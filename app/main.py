@@ -301,7 +301,8 @@ def api_station_detail(sid: int, sess=Depends(get_session)):
 @app.post("/api/stations")
 def api_station_create(request: Request, d: StationIn, sess=Depends(write_session)):
     u = current_user(sess)
-    rate_limit("create_station", sess["token"])
+    if not is_admin(sess):  # 管理员批量导入不受建站限流
+        rate_limit("create_station", sess["token"])
     _check_station(d, creating=True)
     t = now_str()
     with get_db() as conn:

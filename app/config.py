@@ -54,7 +54,7 @@ PHOTO_THUMB_EDGE = 360                 # 缩略图长边
 RATE_LIMITS = {
     "register": (10, 3600),
     "login": (20, 900),
-    "create_station": (30, 86400),
+    "create_station": (100, 86400),
     "review": (50, 86400),
     "upload": (200, 86400),
     "proxy": (240, 60),
