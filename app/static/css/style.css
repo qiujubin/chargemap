@@ -187,9 +187,12 @@ svg.lucide { width: 20px; height: 20px; }
   border-top: 1px solid var(--bd); background: var(--card);
 }
 
-/* ---------- 全屏页（我的/管理） ---------- */
+/* ---------- 全屏页（我的/管理）——小程序式：底部标签栏常驻 ---------- */
 #pageRoot {
-  position: fixed; inset: 0; z-index: 75; background: var(--bg);
+  position: fixed; left: 0; right: 0; top: 0;
+  bottom: calc(var(--tab-h) + var(--safe-b));   /* 让出底部标签栏 */
+  z-index: 65;                                   /* 低于标签栏(70)，Tab 可直接切走 */
+  background: var(--bg);
   overflow-y: auto; -webkit-overflow-scrolling: touch;
 }
 .page-head {
@@ -470,7 +473,7 @@ table.tbl { width: 100%; border-collapse: collapse; background: var(--card); bor
   #deskBar:not(.hidden) + #mapPage { top: 52px; }
   body { padding-top: 0; }
   #mapPage { top: 52px; }
-  #pageRoot { top: 52px; }
+  #pageRoot { top: 52px; bottom: 0; }  /* 桌面无标签栏 */
   #topBar { right: 460px; }  /* 搜索栏只覆盖地图区，不压到右侧面板 */
 
   .sheet-ov { align-items: stretch; justify-content: flex-end; }

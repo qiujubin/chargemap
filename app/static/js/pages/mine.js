@@ -18,11 +18,8 @@ export async function render(root) {
 }
 
 function pageHead(title) {
-  const head = el("div", { class: "page-head" },
-    el("button", {
-      class: "back", type: "button", onclick: () => { location.hash = "#/"; },
-    }, "←"),
-    el("h2", {}, title));
+  // 小程序式 Tab 页：不带返回按钮，切底部标签栏即可回地图
+  const head = el("div", { class: "page-head" }, el("h2", {}, title));
   if (isAdmin()) {
     head.append(el("button", {
       class: "btn line", type: "button", style: "margin-left:auto;min-height:36px;padding:0 14px",

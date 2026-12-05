@@ -60,8 +60,9 @@ function isAdminSafe() {
 }
 
 function head(title) {
+  // 管理页是从「我的」进入的子页：返回回「我的」，标签栏保持可见
   return el("div", { class: "page-head" },
-    el("button", { class: "back", type: "button", onclick: () => { location.hash = "#/"; } }, "←"),
+    el("button", { class: "back", type: "button", onclick: () => { location.hash = "#/mine"; } }, "←"),
     el("h2", {}, title));
 }
 
