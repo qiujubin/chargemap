@@ -6,6 +6,7 @@ import {
   tagLabels, viewImage, fmtTime,
 } from "../ui.js";
 import { openNavSheet } from "../nav.js";
+import { focusStation, clearHighlight } from "./map.js";
 
 export async function render(id) {
   let data;
@@ -17,6 +18,9 @@ export async function render(id) {
     return;
   }
   const { station: st, reviews, photos } = data;
+
+  // 地图联动：平移居中 + 高亮脉冲
+  focusStation(st);
 
   const body = el("div", {});
   body.append(...[headSection(st, id), photosSection(photos), infoSection(st),
@@ -36,6 +40,7 @@ export async function render(id) {
       }, "编辑"),
     ],
     onClose: () => {
+      clearHighlight();
       if (location.hash.startsWith(`#/station/${id}`)) {
         history.replaceState(null, "", location.pathname + "#/");
       }

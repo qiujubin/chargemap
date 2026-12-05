@@ -173,9 +173,19 @@ def test_admin_export_xlsx(client):
     assert r.content[:2] == b"PK"  # xlsx 是 zip
 
 
-def test_amap_proxy_disabled_without_key(client):
+def test_amap_proxy_guards(client, monkeypatch):
+    from app import config
+    # 未配 JS Key/密钥 -> 整个代理 503
+    monkeypatch.setattr(config, "AMAP_KEY", "")
+    monkeypatch.setattr(config, "AMAP_SECRET", "")
+    assert client.get("/_AMapService/v3/ip").status_code == 503
+
+    # 配了 JS Key 但没配 Web服务 Key -> 手工 REST 调用被拒（平台匹配保护）
+    monkeypatch.setattr(config, "AMAP_KEY", "k")
+    monkeypatch.setattr(config, "AMAP_SECRET", "s")
+    monkeypatch.setattr(config, "AMAP_WEB_KEY", "")
     r = client.get("/_AMapService/v3/ip")
-    assert r.status_code == 503
+    assert r.json()["info"] == "AMAP_WEB_KEY_MISSING"
 
 
 def test_cities_endpoint(client):

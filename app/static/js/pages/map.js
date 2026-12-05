@@ -40,16 +40,26 @@ export async function init() {
   const v = loadView();
   map = new AMap.Map("mapView", {
     zoom: v ? v.zoom : 11,
-    center: v ? [v.lng, v.lat] : [114.0579, 22.5431], // 无记录时先落在深圳，随后 IP 纠偏
+    center: v ? [v.lng, v.lat] : [114.0579, 22.5431], // 无记录时先落在深圳，随后自动适配/IP 纠偏
     viewMode: "2D",
     showIndoorMap: false,
     jogEnable: true,
   });
+  map.addControl(new AMap.Scale({ position: "LB" }));
   if (!v) {
-    try {
-      const ip = await ipLocate();
-      if (ip) map.setCenter([ip.lng, ip.lat], true);
-    } catch { /* 保持默认中心 */ }
+    // 优先：自动适配到能看到全部站点；一个站点都没有时按 IP 城市级居中
+    if (state.stations.length) {
+      const lgs = state.stations.map((s) => s.lng);
+      const lts = state.stations.map((s) => s.lat);
+      map.setBounds(new AMap.Bounds(
+        [Math.min(...lgs), Math.min(...lts)],
+        [Math.max(...lgs), Math.max(...lts)]), true);
+    } else {
+      try {
+        const ip = await ipLocate();
+        if (ip) map.setCenter([ip.lng, ip.lat], true);
+      } catch { /* 保持默认中心 */ }
+    }
   }
   map.on("moveend", () => saveView(map.getCenter(), map.getZoom()));
   await loadCluster(map);
@@ -252,8 +262,10 @@ function wireFabs() {
   document.getElementById("addBtn").addEventListener("click", () => {
     location.hash = "#/add";
   });
-  document.getElementById("locateBtn").addEventListener("click", async () => {
+  const locateBtn = document.getElementById("locateBtn");
+  locateBtn.addEventListener("click", async () => {
     if (!map) { toast("地图还没有准备好", "warn"); return; }
+    locateBtn.classList.add("loading");
     try {
       const pos = await locate(AMap);
       if (!pos) { toast("定位服务暂不可用", "warn"); return; }
@@ -261,8 +273,34 @@ function wireFabs() {
       if (!pos.precise) toast("已按网络位置定位到城市级（HTTPS 部署后可用精确 GPS）");
     } catch {
       toast("定位失败，请检查手机定位权限", "warn");
+    } finally {
+      locateBtn.classList.remove("loading");
     }
   });
+}
+
+/* ---------------- 高亮与聚焦（供详情页使用） ---------------- */
+
+let hlMarker = null;
+
+// 详情打开：平移居中 + 脉冲高亮环
+export function focusStation(st) {
+  if (!map) return;
+  map.setCenter([st.lng, st.lat]);
+  clearHighlight();
+  hlMarker = new AMap.Marker({
+    position: [st.lng, st.lat],
+    content: '<div class="mk-hl"></div>',
+    offset: new AMap.Pixel(-23, -23),
+    zIndex: 220,
+    bubble: true,
+  });
+  map.add(hlMarker);
+}
+
+export function clearHighlight() {
+  if (hlMarker && map) map.remove(hlMarker);
+  hlMarker = null;
 }
 
 function wireWxHint() {

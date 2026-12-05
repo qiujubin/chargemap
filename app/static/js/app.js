@@ -67,6 +67,8 @@ async function route() {
     return;
   }
   mapPage.exitPicker();
+  // 离开站点相关页面时清除地图高亮
+  if (!["station", "review", "edit", "move"].includes(r.name)) mapPage.clearHighlight();
 
   // 抽屉（每次路由都重新渲染，保持数据新鲜）
   $("sheetRoot").innerHTML = "";
