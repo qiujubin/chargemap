@@ -63,6 +63,12 @@ export async function init() {
   }
   map.on("moveend", () => saveView(map.getCenter(), map.getZoom()));
   await loadCluster(map);
+  // 标签随缩放显隐：缩小到省/国家级时隐藏名称（标记和聚合气泡足够），放大到城市级才显示
+  const updateLabels = () => {
+    document.getElementById("mapView").classList.toggle("labels-off", map.getZoom() < 12);
+  };
+  map.on("zoomend", updateLabels);
+  updateLabels();
   try {
     rebuildMarkers();
   } catch (e) {
