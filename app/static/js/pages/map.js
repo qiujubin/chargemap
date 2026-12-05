@@ -1,13 +1,12 @@
 // 地图主页：高德地图 + 站点聚合标记 + 筛选 + 本地搜索 + 地区跳转 + 定位 + 添加入口
 import { state, saveView, loadView } from "../store.js";
-import { ipLocate, poiTips, loadAMap, loadCluster } from "../amap.js";
+import { ipLocate, poiTips, loadAMap } from "../amap.js";
 import { locate } from "../geo.js";
 import { isWeChat } from "../nav.js";
 import { el, refreshIcons, toast, openSheet } from "../ui.js";
 
 let AMap = null;
 let map = null;
-let cluster = null;
 let mapReadyResolve = null;
 export const mapReady = new Promise((r) => { mapReadyResolve = r; });
 
@@ -61,13 +60,15 @@ export async function init() {
       } catch { /* 保持默认中心 */ }
     }
   }
-  map.on("moveend", () => saveView(map.getCenter(), map.getZoom()));
-  await loadCluster(map);
+  map.on("moveend", () => {
+    saveView(map.getCenter(), map.getZoom());
+    scheduleRebuild();
+  });
   // 标签随缩放显隐：缩小到省/国家级时隐藏名称（标记和聚合气泡足够），放大到城市级才显示
   const updateLabels = () => {
     document.getElementById("mapView").classList.toggle("labels-off", map.getZoom() < 12);
   };
-  map.on("zoomend", updateLabels);
+  map.on("zoomend", () => { updateLabels(); scheduleRebuild(); });
   updateLabels();
   try {
     rebuildMarkers();
@@ -103,6 +104,9 @@ function showFallback(msg) {
 
 /* ---------------- 标记 ---------------- */
 
+let clusterMarkers = [];  // 自研网格聚合的标记（1.4 没有原生聚合插件，2.0 的要 HTTPS——自己实现，双版本一致）
+let relayoutTimer = null;
+
 function esc(s) {
   return String(s || "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -127,55 +131,68 @@ function passFilters(st) {
 
 function rebuildMarkers() {
   if (!map || !AMap) return;
+  if (clusterMarkers.length) { try { map.remove(clusterMarkers); } catch { } clusterMarkers = []; }
   const list = state.stations.filter(passFilters);
-  if (cluster) { cluster.setMap(null); cluster = null; }
+  if (!list.length) return;
 
-  // 聚合插件未就绪时退化为普通标记（量小完全够用），保证站点总能显示
-  if (!AMap.MarkerCluster) {
-    for (const st of list) {
+  // 轻量网格聚合：按 64px 屏幕网格分组，格内 1 个点显示站标，多个显示数量气泡
+  const GRID = 64;
+  const groups = new Map();
+  for (const st of list) {
+    try {
+      const px = map.lngLatToContainer([st.lng, st.lat]);
+      const key = Math.floor(px.x / GRID) + "," + Math.floor(px.y / GRID);
+      const g = groups.get(key) || { count: 0, lngs: [], lats: [], items: [] };
+      g.count += 1;
+      g.lngs.push(st.lng);
+      g.lats.push(st.lat);
+      g.items.push(st);
+      groups.set(key, g);
+    } catch { /* 地图未完成投影时跳过该点 */ }
+  }
+
+  for (const g of groups.values()) {
+    if (g.count === 1) {
+      const st = g.items[0];
       const m = new AMap.Marker({
         position: [st.lng, st.lat],
         content: markerHtml(st),
         offset: new AMap.Pixel(-18, -38),
         label: {
           content: `<div class="mk-label">${esc(st.name)}</div>`,
-          direction: "bottom", offset: new AMap.Pixel(0, 2),
+          direction: "bottom",
+          offset: new AMap.Pixel(0, 2),
         },
       });
       m.on("click", () => { location.hash = `#/station/${st.id}`; });
-      map.add(m);
-    }
-    return;
-  }
-
-  const points = list.map((st) => ({ lnglat: [st.lng, st.lat], st }));
-  cluster = new AMap.MarkerCluster(map, points, {
-    gridSize: 64,
-    renderMarker(ctx) {
-      // 1.4/2.0 的 context 结构兼容：data 都是数组
-      const rec = Array.isArray(ctx.data) ? ctx.data[0] : ctx.data;
-      const st = (rec && rec.st) || {};
-      ctx.marker.setContent(markerHtml(st));
-      ctx.marker.setOffset(new AMap.Pixel(-18, -38));
-      ctx.marker.setLabel({
-        content: `<div class="mk-label">${esc(st.name)}</div>`,
-        direction: "bottom",
-        offset: new AMap.Pixel(0, 2),
-      });
-      ctx.marker.on("click", () => { location.hash = `#/station/${st.id}`; });
-    },
-    renderClusterMarker(ctx) {
-      const n = ctx.count;
+      clusterMarkers.push(m);
+    } else {
+      const clng = g.lngs.reduce((a, b) => a + b, 0) / g.count;
+      const clat = g.lats.reduce((a, b) => a + b, 0) / g.count;
       const div = document.createElement("div");
-      div.className = "mkc" + (n > 20 ? " many" : "");
-      div.textContent = n;
-      ctx.marker.setContent(div);
-      ctx.marker.setOffset(new AMap.Pixel(-15, -15));
-      ctx.marker.on("click", () => {
-        map.setZoomAndCenter(Math.min(17, map.getZoom() + 2), ctx.marker.getPosition());
+      div.className = "mkc" + (g.count > 20 ? " many" : "");
+      div.textContent = g.count;
+      const m = new AMap.Marker({
+        position: [clng, clat],
+        content: div,
+        offset: new AMap.Pixel(-15, -15),
       });
-    },
-  });
+      m.on("click", () => {
+        map.setZoomAndCenter(Math.min(17, map.getZoom() + 2), [clng, clat]);
+      });
+      clusterMarkers.push(m);
+    }
+  }
+  map.add(clusterMarkers);
+}
+
+function scheduleRebuild() {
+  clearTimeout(relayoutTimer);
+  relayoutTimer = setTimeout(() => {
+    try { rebuildMarkers(); } catch (e) {
+      (window.__errs = window.__errs || []).push("rebuildMarkers: " + e.message);
+    }
+  }, 200);
 }
 
 /* ---------------- 搜索 / 筛选 / 浮钮 ---------------- */

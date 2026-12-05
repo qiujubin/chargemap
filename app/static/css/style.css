@@ -484,6 +484,12 @@ svg.lucide { width: 20px; height: 20px; }
 }
 /* 省/国家级视野隐藏名称标签，避免满屏文字挡地图 */
 #mapView.labels-off .mk-label { opacity: 0; }
+/* AMap 1.4 的标签容器自带白底蓝框，重置为透明，样式交给 .mk-label */
+.amap-marker-label {
+  border: none !important; background: transparent !important;
+  padding: 0 !important; white-space: nowrap;
+}
+#mapView.labels-off .amap-marker-label { display: none !important; }
 
 /* 高亮脉冲环（详情打开时套在站点上） */
 .mk-hl { width: 46px; height: 46px; border-radius: 50%; position: relative; }

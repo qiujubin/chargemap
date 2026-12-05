@@ -34,16 +34,7 @@ export function loadAMap() {
   return _loading;
 }
 
-export function loadCluster(map) {
-  // loader 已预载 MarkerCluster；这里只做兜底（回调不触发时 4s 超时放行）
-  if (window.AMap && window.AMap.MarkerCluster) return Promise.resolve();
-  return new Promise((resolve) => {
-    let done = false;
-    const fin = () => { if (!done) { done = true; resolve(); } };
-    map.plugin(["AMap.MarkerCluster"], fin);
-    setTimeout(fin, 4000);
-  });
-}
+// 点聚合改为 map.js 自研网格聚合（1.4 无原生聚合插件、2.0 要 HTTPS），不再需要 loadCluster
 
 function injectScript(src) {
   return new Promise((resolve, reject) => {
