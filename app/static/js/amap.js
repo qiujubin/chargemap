@@ -18,9 +18,11 @@ export function loadAMap() {
     // 必须在 JS API 加载前设置
     window._AMapSecurityConfig = { serviceHost: location.origin + "/_AMapService" };
     await injectScript("https://webapi.amap.com/loader.js");
+    // 1.4.15：栅格瓦片，HTTP 部署下正常渲染（2.0 矢量图面要求 HTTPS 安全上下文，
+    // 纯 IP 部署会灰屏"param version not valid"；以后上了 HTTPS 可升回 2.0）
     const AMap = await window.AMapLoader.load({
       key: state.config.amap_key,
-      version: "2.0",
+      version: "1.4.15",
       plugins: ["AMap.Scale"],
     });
     _AMap = AMap;

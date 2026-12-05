@@ -122,9 +122,10 @@ function rebuildMarkers() {
   if (cluster) { cluster.setMap(null); cluster = null; }
   cluster = new AMap.MarkerCluster(map, points, {
     gridSize: 64,
-    maxZoom: 16,
     renderMarker(ctx) {
-      const st = (ctx.data && ctx.data[0] && ctx.data[0].st) || {};
+      // 1.4/2.0 的 context 结构兼容：data 都是数组
+      const rec = Array.isArray(ctx.data) ? ctx.data[0] : ctx.data;
+      const st = (rec && rec.st) || {};
       ctx.marker.setContent(markerHtml(st));
       ctx.marker.setOffset(new AMap.Pixel(-18, -38));
       ctx.marker.setLabel({
