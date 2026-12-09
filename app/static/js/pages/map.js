@@ -60,10 +60,8 @@ export async function init() {
       } catch { /* 保持默认中心 */ }
     }
   }
-  map.on("moveend", () => {
-    saveView(map.getCenter(), map.getZoom());
-    scheduleRebuild();
-  });
+  // 地理锚定聚合：平移不改分组，只有缩放才重建（拖动地图时标记完全稳定）
+  map.on("moveend", () => saveView(map.getCenter(), map.getZoom()));
   // 标签随缩放显隐：缩小到省/国家级时隐藏名称（标记和聚合气泡足够），放大到城市级才显示
   const updateLabels = () => {
     document.getElementById("mapView").classList.toggle("labels-off", map.getZoom() < 12);
@@ -135,20 +133,19 @@ function rebuildMarkers() {
   const list = state.stations.filter(passFilters);
   if (!list.length) return;
 
-  // 轻量网格聚合：按 64px 屏幕网格分组，格内 1 个点显示站标，多个显示数量气泡
-  const GRID = 64;
+  // 地理锚定网格聚合：格边界固定在地球上，同比例尺平移地图不改变分组（只有缩放才重新聚合）。
+  // GRID_PX 越小越不容易聚合（更靠近才合并）。
+  const GRID_PX = 40;
+  const cellDeg = 360 / Math.pow(2, map.getZoom()) * (GRID_PX / 256);
   const groups = new Map();
   for (const st of list) {
-    try {
-      const px = map.lngLatToContainer([st.lng, st.lat]);
-      const key = Math.floor(px.x / GRID) + "," + Math.floor(px.y / GRID);
-      const g = groups.get(key) || { count: 0, lngs: [], lats: [], items: [] };
-      g.count += 1;
-      g.lngs.push(st.lng);
-      g.lats.push(st.lat);
-      g.items.push(st);
-      groups.set(key, g);
-    } catch { /* 地图未完成投影时跳过该点 */ }
+    const key = Math.floor(st.lng / cellDeg) + "," + Math.floor(st.lat / cellDeg);
+    const g = groups.get(key) || { count: 0, lngs: [], lats: [], items: [] };
+    g.count += 1;
+    g.lngs.push(st.lng);
+    g.lats.push(st.lat);
+    g.items.push(st);
+    groups.set(key, g);
   }
 
   for (const g of groups.values()) {
